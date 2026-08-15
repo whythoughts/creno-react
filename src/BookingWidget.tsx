@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createApiClient } from "./api.js";
+import { createApiClient, CrenoTenantSuspendedError } from "./api.js";
 import { buildMonthGrid } from "./calendar-utils.js";
 import { defaultFormatLocale, resolveLabels } from "./locales/index.js";
 import { loadTurnstileScript } from "./turnstile.js";
@@ -24,6 +24,16 @@ export function BookingWidget({
   const api = useMemo(() => createApiClient(apiUrl, apiKey, clientLibrary), [apiUrl, apiKey, clientLibrary]);
   const locale = formatLocale ?? defaultFormatLocale(lang);
   const browserTz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
+
+  // Every other API failure falls back to the server's own message, which is
+  // fine for the ones a customer can act on. A suspended business is not one of
+  // those: the API's wording is English-only prose written for a developer, and
+  // the customer's next move is to phone the shop, not to try again. So this
+  // one case gets the widget's own translated copy.
+  function messageFor(err: unknown): string {
+    if (err instanceof CrenoTenantSuspendedError) return labels.bookingUnavailableError;
+    return err instanceof Error ? err.message : labels.genericError;
+  }
 
   const [step, setStep] = useState<Step>("datetime");
   const [serviceTypes, setServiceTypes] = useState<ServiceType[] | null>(null);
@@ -86,7 +96,7 @@ export function BookingWidget({
           setStep("datetime");
         }
       })
-      .catch((err) => setLoadError(err instanceof Error ? err.message : String(err)));
+      .catch((err) => setLoadError(messageFor(err)));
   }, [api, resourceId]);
 
   // Fetch availability for the whole visible month whenever it (or the
@@ -103,7 +113,7 @@ export function BookingWidget({
         setTz(res.timezone);
         setMonthSlots(res.slots);
       })
-      .catch((err) => setLoadError(err instanceof Error ? err.message : String(err)));
+      .catch((err) => setLoadError(messageFor(err)));
   }, [api, resourceId, selectedServiceTypeId, step, visibleMonth]);
 
   const slotsByDate = useMemo(() => {
@@ -158,7 +168,7 @@ export function BookingWidget({
       setStep("success");
       onBooked?.(booking);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : labels.genericError);
+      setSubmitError(messageFor(err));
     } finally {
       setSubmitting(false);
     }

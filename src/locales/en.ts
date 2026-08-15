@@ -18,6 +18,7 @@ export const en: BookingWidgetLabels = {
   bookAnother: "Book another appointment",
   genericError: "Something went wrong. Please try again.",
   slotTakenError: "That time was just booked by someone else. Please pick another.",
+  bookingUnavailableError: "This business is not taking online bookings right now. Please contact them directly.",
   monthNames: [
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",

@@ -20,6 +20,7 @@ export const fr: BookingWidgetLabels = {
   bookAnother: "Réserver un autre rendez-vous",
   genericError: "Une erreur est survenue. Veuillez réessayer.",
   slotTakenError: "Ce créneau vient d'être réservé par quelqu'un d'autre. Veuillez en choisir un autre.",
+  bookingUnavailableError: "Cette entreprise n'accepte pas les réservations en ligne pour le moment. Veuillez la contacter directement.",
   monthNames: [
     "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
     "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre",

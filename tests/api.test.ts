@@ -9,6 +9,7 @@ import {
   CrenoConflictError,
   CrenoPlanLimitError,
   CrenoRateLimitError,
+  CrenoTenantSuspendedError,
 } from "../src/api.js";
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -78,5 +79,47 @@ describe("createApiClient", () => {
       }),
     ).rejects.toBeInstanceOf(CrenoConflictError);
     vi.unstubAllGlobals();
+  });
+});
+
+// Suspension answers 403, the same code an origin the tenant has not allowed
+// gets. They mean opposite things to whoever is reading the widget: one is an
+// installation mistake the business can fix, the other is the business being
+// switched off, which the customer cannot fix and should not be told to retry.
+// The body's `code` is what separates them.
+describe("suspended tenants", () => {
+  function stub(status: number, body: unknown) {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(status, body)));
+    return createApiClient("https://api.test", "pk_test");
+  }
+
+  it("maps a 403 carrying code tenant_suspended to its own class", async () => {
+    const api = stub(403, { error: "This business is not currently accepting bookings.", code: "tenant_suspended" });
+    await expect(api.fetchServiceTypes()).rejects.toBeInstanceOf(CrenoTenantSuspendedError);
+  });
+
+  it("still catches as CrenoForbiddenError, so existing handlers keep working", async () => {
+    const api = stub(403, { error: "nope", code: "tenant_suspended" });
+    await expect(api.fetchServiceTypes()).rejects.toBeInstanceOf(CrenoForbiddenError);
+  });
+
+  it("leaves a plain origin 403 as CrenoForbiddenError and nothing narrower", async () => {
+    const api = stub(403, { error: "Origin not allowed for this tenant", code: "origin_not_allowed" });
+    await expect(api.fetchServiceTypes()).rejects.not.toBeInstanceOf(CrenoTenantSuspendedError);
+    await expect(api.fetchServiceTypes()).rejects.toBeInstanceOf(CrenoForbiddenError);
+  });
+
+  it("does not guess from the message when the code is absent", async () => {
+    // An older API, or a proxy that ate the body. Falling back to the broader
+    // class is right; sniffing the prose for the word "suspended" is not.
+    const api = stub(403, { error: "This business is suspended." });
+    await expect(api.fetchServiceTypes()).rejects.not.toBeInstanceOf(CrenoTenantSuspendedError);
+  });
+
+  it("applies on the booking POST too, not only the GETs", async () => {
+    const api = stub(403, { error: "nope", code: "tenant_suspended" });
+    await expect(
+      api.createBooking({ startAt: "2026-01-01T09:00:00Z", customerName: "A", customerEmail: "a@test.local" }),
+    ).rejects.toBeInstanceOf(CrenoTenantSuspendedError);
   });
 });

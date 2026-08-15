@@ -35,6 +35,16 @@ export class CrenoValidationError extends BookingApiError {}
 export class CrenoConflictError extends BookingApiError {}
 export class CrenoRateLimitError extends BookingApiError {}
 
+// A subclass of forbidden rather than a sibling, so an existing
+// `catch (e) { if (e instanceof CrenoForbiddenError) ... }` keeps working and
+// only callers that want to tell the two apart have to change.
+//
+// The difference matters to whoever is reading the widget. A plain 403 means
+// the site's origin is not on the tenant's allowlist, which is an installation
+// mistake the business can fix. This one means the business is suspended: the
+// customer cannot fix it, and telling them to try again would be a lie.
+export class CrenoTenantSuspendedError extends CrenoForbiddenError {}
+
 // Matches the Python and Node SDKs' exception taxonomy: the plan-limit
 // error carries which limit was hit and the tenant's current plan so a
 // caller can show an upgrade prompt without re-parsing the response body.
@@ -52,8 +62,14 @@ function errorFor(status: number, message: string, body: unknown): BookingApiErr
   switch (status) {
     case 401:
       return new CrenoAuthenticationError(message, status, body);
-    case 403:
-      return new CrenoForbiddenError(message, status, body);
+    case 403: {
+      // Switched on the body's `code`, not on the message, which is prose and
+      // will be reworded eventually.
+      const b = body as { code?: string } | null;
+      return b?.code === "tenant_suspended"
+        ? new CrenoTenantSuspendedError(message, status, body)
+        : new CrenoForbiddenError(message, status, body);
+    }
     case 404:
       return new CrenoNotFoundError(message, status, body);
     case 400:

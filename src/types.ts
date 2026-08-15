@@ -28,6 +28,10 @@ export interface BookingWidgetLabels {
   bookAnother: string;
   genericError: string;
   slotTakenError: string;
+  // Shown when the API reports the business as suspended. Says nothing about
+  // why, and deliberately does not invite a retry: the customer cannot fix
+  // this one and trying again will not help them.
+  bookingUnavailableError: string;
   monthNames: string[]; // 12, full names
   dayNamesShort: string[]; // 7, starting Sunday
 }
