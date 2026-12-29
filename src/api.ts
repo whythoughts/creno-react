@@ -118,6 +118,17 @@ export function createApiClient(apiUrl: string, apiKey: string, clientLibrary = 
       return request<AvailabilityResponse>(`/v1/public/availability?${params}`);
     },
 
+    // Best effort: the customer is already looking at a problem, so a report
+    // that fails must not become a second one. An older API answers 404 here.
+    reportFailure: async (kind: "bot_check" | "load" | "submit", code?: string): Promise<void> => {
+      await fetch(`${apiUrl}/v1/public/widget-failures`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, code }),
+        keepalive: true,
+      }).catch(() => {});
+    },
+
     createBooking: async (input: CreateBookingInput): Promise<{ id: string }> => {
       const res = await fetch(`${apiUrl}/v1/public/bookings`, {
         method: "POST",

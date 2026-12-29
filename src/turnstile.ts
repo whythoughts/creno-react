@@ -6,7 +6,12 @@ declare global {
     turnstile?: {
       render: (
         container: HTMLElement,
-        opts: { sitekey: string; callback: (token: string) => void; "expired-callback"?: () => void },
+        opts: {
+          sitekey: string;
+          callback: (token: string) => void;
+          "expired-callback"?: () => void;
+          "error-callback"?: (code: string) => boolean | void;
+        },
       ) => string;
       remove: (widgetId: string) => void;
     };

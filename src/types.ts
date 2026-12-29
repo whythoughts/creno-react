@@ -32,6 +32,9 @@ export interface BookingWidgetLabels {
   // why, and deliberately does not invite a retry: the customer cannot fix
   // this one and trying again will not help them.
   bookingUnavailableError: string;
+  loadError: string; // the calendar could not be loaded
+  previousMonth: string; // read aloud on the calendar arrows
+  nextMonth: string;
   monthNames: string[]; // 12, full names
   dayNamesShort: string[]; // 7, starting Sunday
 }
@@ -43,6 +46,11 @@ export interface BookingWidgetProps {
   apiKey: string;
   /** Optional resource override; omit to use the tenant's default resource. */
   resourceId?: string;
+  /**
+   * Text to put in the notes field, for example a car the visitor picked
+   * elsewhere on the page. Changing it replaces the notes.
+   */
+  defaultNotes?: string;
   /**
    * Built-in UI language, "en" or "fr" ship real translations out of the
    * box; anything else falls back to English. Also sent with the booking

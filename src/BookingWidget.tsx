@@ -1,7 +1,8 @@
 import { DateTime } from "luxon";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createApiClient, CrenoTenantSuspendedError } from "./api.js";
+import { createApiClient, CrenoConflictError, CrenoTenantSuspendedError } from "./api.js";
 import { buildMonthGrid } from "./calendar-utils.js";
+import { isBotCheckSetupError, reportableCode } from "./failures.js";
 import { defaultFormatLocale, resolveLabels } from "./locales/index.js";
 import { loadTurnstileScript } from "./turnstile.js";
 import type { BookingWidgetProps, ServiceType, Slot } from "./types.js";
@@ -13,6 +14,7 @@ export function BookingWidget({
   apiUrl,
   apiKey,
   resourceId,
+  defaultNotes,
   lang = "en",
   labels: labelOverrides,
   formatLocale,
@@ -25,14 +27,22 @@ export function BookingWidget({
   const locale = formatLocale ?? defaultFormatLocale(lang);
   const browserTz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
 
-  // Every other API failure falls back to the server's own message, which is
-  // fine for the ones a customer can act on. A suspended business is not one of
-  // those: the API's wording is English-only prose written for a developer, and
-  // the customer's next move is to phone the shop, not to try again. So this
-  // one case gets the widget's own translated copy.
-  function messageFor(err: unknown): string {
+  // Always the widget's own translated copy, never the server's message: that
+  // is English prose written for a developer, and a lost connection arrives as
+  // the browser's "Failed to fetch". Two cases get their own wording, because
+  // the customer's next move differs: phone the shop, or pick another time.
+  function messageFor(err: unknown, fallback: string): string {
     if (err instanceof CrenoTenantSuspendedError) return labels.bookingUnavailableError;
-    return err instanceof Error ? err.message : labels.genericError;
+    if (err instanceof CrenoConflictError) return labels.slotTakenError;
+    return fallback;
+  }
+
+  // Tells the API a customer is stuck, once per kind per page view.
+  const reported = useRef(new Set<string>());
+  function report(kind: "bot_check" | "load" | "submit", code: string | null) {
+    if (!code || reported.current.has(kind)) return;
+    reported.current.add(kind);
+    void api.reportFailure(kind, code);
   }
 
   const [step, setStep] = useState<Step>("datetime");
@@ -49,7 +59,10 @@ export function BookingWidget({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState(defaultNotes ?? "");
+  useEffect(() => {
+    if (defaultNotes) setNotes(defaultNotes);
+  }, [defaultNotes]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -71,6 +84,11 @@ export function BookingWidget({
         sitekey: turnstileSiteKey,
         callback: (token: string) => setTurnstileToken(token),
         "expired-callback": () => setTurnstileToken(null),
+        // Returns nothing, so Turnstile keeps showing its own message and
+        // retrying exactly as it did without this callback.
+        "error-callback": (code: string) => {
+          if (isBotCheckSetupError(code)) report("bot_check", String(code));
+        },
       });
     });
     return () => {
@@ -96,7 +114,10 @@ export function BookingWidget({
           setStep("datetime");
         }
       })
-      .catch((err) => setLoadError(messageFor(err)));
+      .catch((err) => {
+        setLoadError(messageFor(err, labels.loadError));
+        report("load", reportableCode(err));
+      });
   }, [api, resourceId]);
 
   // Fetch availability for the whole visible month whenever it (or the
@@ -113,7 +134,10 @@ export function BookingWidget({
         setTz(res.timezone);
         setMonthSlots(res.slots);
       })
-      .catch((err) => setLoadError(messageFor(err)));
+      .catch((err) => {
+        setLoadError(messageFor(err, labels.loadError));
+        report("load", reportableCode(err));
+      });
   }, [api, resourceId, selectedServiceTypeId, step, visibleMonth]);
 
   const slotsByDate = useMemo(() => {
@@ -168,7 +192,8 @@ export function BookingWidget({
       setStep("success");
       onBooked?.(booking);
     } catch (err) {
-      setSubmitError(messageFor(err));
+      setSubmitError(messageFor(err, labels.genericError));
+      report("submit", reportableCode(err));
     } finally {
       setSubmitting(false);
     }
@@ -215,7 +240,7 @@ export function BookingWidget({
                     className="pbw-calendar-nav-btn"
                     disabled={visibleMonth <= DateTime.now().setZone(tz).startOf("month")}
                     onClick={() => setVisibleMonth((m) => m.minus({ months: 1 }))}
-                    aria-label="Previous month"
+                    aria-label={labels.previousMonth}
                   >
                     ‹
                   </button>
@@ -226,7 +251,7 @@ export function BookingWidget({
                     type="button"
                     className="pbw-calendar-nav-btn"
                     onClick={() => setVisibleMonth((m) => m.plus({ months: 1 }))}
-                    aria-label="Next month"
+                    aria-label={labels.nextMonth}
                   >
                     ›
                   </button>
