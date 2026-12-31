@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, CrenoConflictError, CrenoTenantSuspendedError } from "./api.js";
-import { buildMonthGrid } from "./calendar-utils.js";
+import { buildMonthGrid, currentMonth } from "./calendar-utils.js";
 import { isBotCheckSetupError, reportableCode } from "./failures.js";
 import { defaultFormatLocale, resolveLabels } from "./locales/index.js";
 import { loadTurnstileScript } from "./turnstile.js";
@@ -50,7 +50,8 @@ export function BookingWidget({
   const [selectedServiceTypeId, setSelectedServiceTypeId] = useState<string | undefined>(undefined);
 
   const [tz, setTz] = useState(browserTz);
-  const [visibleMonth, setVisibleMonth] = useState(() => DateTime.now().setZone(browserTz).startOf("month"));
+  const [visibleMonth, setVisibleMonth] = useState(() => currentMonth(browserTz));
+  const zoneKnown = useRef(false);
   const [monthSlots, setMonthSlots] = useState<Slot[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -132,6 +133,16 @@ export function BookingWidget({
       .fetchAvailability(from, to, { resourceId, serviceTypeId: selectedServiceTypeId })
       .then((res) => {
         setTz(res.timezone);
+        // The first month shown came from the visitor's clock. At the turn of a
+        // month, someone far away can start on the wrong one.
+        if (!zoneKnown.current) {
+          zoneKnown.current = true;
+          const month = currentMonth(res.timezone);
+          if (!month.hasSame(visibleMonth.setZone(res.timezone, { keepLocalTime: true }), "month")) {
+            setVisibleMonth(month);
+            return;
+          }
+        }
         setMonthSlots(res.slots);
       })
       .catch((err) => {
@@ -140,15 +151,29 @@ export function BookingWidget({
       });
   }, [api, resourceId, selectedServiceTypeId, step, visibleMonth]);
 
+  // Times that pass while the page stays open drop off, so a day whose last
+  // time has gone greys out instead of opening an empty list.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
   const slotsByDate = useMemo(() => {
     const map = new Map<string, Slot[]>();
     for (const slot of monthSlots ?? []) {
+      if (DateTime.fromISO(slot.startAt).toMillis() <= now) continue;
       const d = DateTime.fromISO(slot.startAt, { zone: tz }).toISODate()!;
       if (!map.has(d)) map.set(d, []);
       map.get(d)!.push(slot);
     }
     return map;
-  }, [monthSlots, tz]);
+  }, [monthSlots, tz, now]);
+
+  // A selected day that has no times left (they passed) goes back to none.
+  useEffect(() => {
+    if (selectedDate && monthSlots !== null && !slotsByDate.has(selectedDate)) setSelectedDate(null);
+  }, [selectedDate, monthSlots, slotsByDate]);
 
   const calendarDays = useMemo(() => buildMonthGrid(visibleMonth, tz), [visibleMonth, tz]);
   const monthHasAnyAvailability = slotsByDate.size > 0;
@@ -160,7 +185,7 @@ export function BookingWidget({
   function resetForNewBooking() {
     setStep(serviceTypes && serviceTypes.length >= 2 ? "service" : "datetime");
     setSelectedServiceTypeId(serviceTypes && serviceTypes.length >= 2 ? undefined : serviceTypes?.[0]?.id);
-    setVisibleMonth(DateTime.now().setZone(tz).startOf("month"));
+    setVisibleMonth(currentMonth(tz));
     setSelectedDate(null);
     setSelectedSlot(null);
     setMonthSlots(null);
@@ -238,7 +263,7 @@ export function BookingWidget({
                   <button
                     type="button"
                     className="pbw-calendar-nav-btn"
-                    disabled={visibleMonth <= DateTime.now().setZone(tz).startOf("month")}
+                    disabled={visibleMonth.setZone(tz, { keepLocalTime: true }) <= currentMonth(tz)}
                     onClick={() => setVisibleMonth((m) => m.minus({ months: 1 }))}
                     aria-label={labels.previousMonth}
                   >
@@ -264,7 +289,9 @@ export function BookingWidget({
                   ))}
                   {calendarDays.map((day) => {
                     const hasSlots = (slotsByDate.get(day.iso)?.length ?? 0) > 0;
-                    const disabled = !day.inCurrentMonth || day.isPast || (monthSlots !== null && !hasSlots);
+                    // Until the times have loaded, no day can be picked: a day that looks
+                    // open but has no times is the bug customers hit.
+                    const disabled = !day.inCurrentMonth || day.isPast || !hasSlots;
                     return (
                       <button
                         key={day.iso}
